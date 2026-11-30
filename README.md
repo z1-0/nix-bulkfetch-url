@@ -53,8 +53,8 @@ home.packages = [
 
 ## Dependencies
 
-The binary has no Go dependencies and is statically linked. Unpacking shells out to
-these tools:
+Hashing runs `nix-hash`. Unpacking shells out to one of these tools, picked from the
+archive extension:
 
 | Format                | Tool               |
 | --------------------- | ------------------ |
@@ -80,8 +80,8 @@ or CRLF both parse.
 echo "https://example.com/archive.tar.gz" | nix-bulkfetch-url
 ```
 
-There are no positional arguments, so `nix-bulkfetch-url urls.txt` is an error. Pass the
-list through a pipe or a redirect (`< urls.txt`).
+There are no positional arguments, so `nix-bulkfetch-url urls.txt` fails. Pass the list
+through a pipe or a redirect (`< urls.txt`).
 
 ### Flags
 
@@ -120,8 +120,10 @@ cat urls.txt | nix-bulkfetch-url -j 8 --json    # pipe, identical
 
 ### Unpack and compute NAR hash
 
-`--unpack` downloads each archive, extracts it, and hashes the unpacked directory as a
-NAR, which is the hash you put in a Nix derivation's `sha256` field.
+`--unpack` downloads each archive, extracts it, and hashes the result as a NAR, which is
+the hash you put in a Nix derivation's `sha256` field. This matches
+`nix-prefetch-url --unpack`: an archive whose top level holds a single entry is hashed as
+that entry, and an empty archive is an error.
 
 The extractor comes from the archive extension in the URL path, so a URL like
 `.../download?id=42` fails with `unsupported archive format`.
@@ -146,5 +148,6 @@ nix-bulkfetch-url --json < urls.txt | jq '.[] | select(.error == null)'
 
 1. Read URLs from stdin.
 2. Download them concurrently through a worker pool of N goroutines.
-3. For each URL: fetch into a temp directory, unpack when `--unpack` is set, then hash with `nix-hash`.
+3. For each URL: fetch into a temp directory, unpack when `--unpack` is set, then hash
+   with `nix-hash`.
 4. Print one hash per line, or a JSON array with `--json`.

@@ -97,22 +97,39 @@ type progressDisplay struct {
 	started     bool
 }
 
+// maxDisplaySlots is the widest the progress display gets: two columns per
+// row, eight rows. It caps the layout, not the worker count.
+const maxDisplaySlots = 16
+
 func newProgressDisplay(numWorkers, numURLs int) *progressDisplay {
-	displaySlots := numWorkers
-	if numURLs < displaySlots {
-		displaySlots = numURLs
+	workers := numWorkers
+	if workers < 1 {
+		workers = 1
 	}
-	displaySlots = roundUpWorkers(displaySlots)
-	rows := displaySlots / 2
-	ws := make([]*workerState, displaySlots)
+
+	ws := make([]*workerState, workers)
 	for i := range ws {
 		ws[i] = &workerState{}
 	}
+
+	// More workers than the display can show still run; they simply do not get
+	// their own column.
+	visible := workers
+	if visible > maxDisplaySlots {
+		visible = maxDisplaySlots
+	}
+	if numURLs < visible {
+		visible = numURLs
+	}
+	if visible < 1 {
+		visible = 1
+	}
+	rows := (visible + 1) / 2
 	fi, err := os.Stderr.Stat()
 	tty := err == nil && (fi.Mode()&os.ModeCharDevice) != 0
 	return &progressDisplay{
 		workers:     ws,
-		slotsExited: make([]bool, displaySlots),
+		slotsExited: make([]bool, len(ws)),
 		total:       int64(numURLs),
 		tty:         tty,
 		rows:        rows,
@@ -128,16 +145,6 @@ func termWidth() int {
 		return w
 	}
 	return 80
-}
-
-func roundUpWorkers(n int) int {
-	if n > 16 {
-		n = 16
-	}
-	if n%2 != 0 {
-		n++
-	}
-	return n
 }
 
 func formatBytes(n int64) string {
@@ -279,6 +286,10 @@ func (pd *progressDisplay) render() {
 		}
 	}
 	pd.exitMu.Unlock()
+	// Only the first maxDisplaySlots workers get a column; the rest still run.
+	if len(active) > maxDisplaySlots {
+		active = active[:maxDisplaySlots]
+	}
 	activeRows := (len(active) + 1) / 2
 
 	var b strings.Builder

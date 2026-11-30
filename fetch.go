@@ -176,7 +176,7 @@ func download(ctx context.Context, url, dest string, onProgress progressFunc) er
 
 	resp, err := client.Do(req)
 	if err != nil {
-		return &fetchError{class: classifyTransport(err), err: fmt.Errorf("downloading: %w", err)}
+		return &fetchError{class: classifyTransport(err), err: err}
 	}
 	defer resp.Body.Close()
 

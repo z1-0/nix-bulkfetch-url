@@ -46,6 +46,16 @@ func main() {
 		os.Exit(0)
 	}
 
+	if *workers < 1 {
+		fmt.Fprintf(os.Stderr, "error: -j must be at least 1, got %d\n", *workers)
+		os.Exit(2)
+	}
+
+	if *timeout < 1 {
+		fmt.Fprintf(os.Stderr, "error: --timeout must be at least 1 second, got %d\n", *timeout)
+		os.Exit(2)
+	}
+
 	urls, err := readURLs(os.Stdin)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "error reading stdin: %v\n", err)

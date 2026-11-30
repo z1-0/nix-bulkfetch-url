@@ -2,7 +2,9 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"net/http"
 	"os"
 	"path/filepath"
 	"sync"
@@ -15,7 +17,6 @@ type Options struct {
 	Format   string
 	Unpack   bool
 	Timeout  int
-	Retries  int
 	FailFast bool
 }
 
@@ -80,26 +81,33 @@ func WorkerPool(urls []string, opts Options) []Result {
 func processURL(ctx context.Context, url string, index int, opts Options, ws *workerState) Result {
 	var lastErr error
 
-	for attempt := 0; attempt <= opts.Retries; attempt++ {
+	for attempt := 1; attempt <= defaultTries; attempt++ {
 		if ctx.Err() != nil {
 			return Result{Index: index, URL: url, Error: ctx.Err()}
 		}
 
-		if attempt > 0 {
-			timer := time.NewTimer(time.Duration(1<<(attempt-1)) * time.Second)
-			select {
-			case <-ctx.Done():
-				timer.Stop()
-				return Result{Index: index, URL: url, Error: ctx.Err()}
-			case <-timer.C:
-			}
-		}
-
+		ws.clearRetry()
 		result, err := tryFetch(ctx, url, opts, ws)
 		if err == nil {
 			return Result{Index: index, URL: url, Hash: result}
 		}
 		lastErr = err
+
+		var fe *fetchError
+		if !errors.As(err, &fe) || !fe.class.retryable() || attempt == defaultTries {
+			break
+		}
+
+		delay := retryDelay(attempt, fe.status == http.StatusTooManyRequests || fe.status == http.StatusServiceUnavailable, fe.retryAfter)
+		ws.retrying(delay, attempt, defaultTries)
+
+		timer := time.NewTimer(delay)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return Result{Index: index, URL: url, Error: ctx.Err()}
+		case <-timer.C:
+		}
 	}
 
 	ws.fail(lastErr.Error())
@@ -132,7 +140,11 @@ func tryFetch(ctx context.Context, url string, opts Options, ws *workerState) (s
 		if err := unpackWithSource(archivePath, unpackDir, url); err != nil {
 			return "", fmt.Errorf("unpacking: %w", err)
 		}
-		hashPath = findUnpackedDir(unpackDir)
+		root, err := archiveRoot(unpackDir, url)
+		if err != nil {
+			return "", fmt.Errorf("unpacking: %w", err)
+		}
+		hashPath = root
 	}
 
 	hash, err := nixHash(opts.HashType, opts.Format, hashPath, !opts.Unpack)
@@ -141,17 +153,4 @@ func tryFetch(ctx context.Context, url string, opts Options, ws *workerState) (s
 	}
 
 	return hash, nil
-}
-
-func findUnpackedDir(dir string) string {
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return dir
-	}
-
-	if len(entries) == 1 && entries[0].IsDir() {
-		return filepath.Join(dir, entries[0].Name())
-	}
-
-	return dir
 }

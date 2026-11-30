@@ -63,7 +63,6 @@ func main() {
 		Format:   *format,
 		Unpack:   *doUnpack,
 		Timeout:  *timeout,
-		Retries:  3,
 		FailFast: *failFast,
 	}
 

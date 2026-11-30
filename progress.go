@@ -26,6 +26,7 @@ type workerState struct {
 	downloaded int64
 	total      int64
 	err        string
+	retry      string
 }
 
 func (ws *workerState) start(url string) {
@@ -35,6 +36,7 @@ func (ws *workerState) start(url string) {
 	ws.downloaded = 0
 	ws.total = 0
 	ws.err = ""
+	ws.retry = ""
 }
 
 func (ws *workerState) update(downloaded, total int64) {
@@ -52,6 +54,22 @@ func (ws *workerState) fail(reason string) {
 	ws.err = reason
 }
 
+// retrying records a pending retry so the display can show why a slot is idle.
+// attempt is the 1-based index of the attempt that just failed, which is also
+// the number of the retry about to run; totalTries counts every attempt,
+// including the initial one, so the retry count is totalTries-1.
+func (ws *workerState) retrying(delay time.Duration, attempt, totalTries int) {
+	ws.mu.Lock()
+	defer ws.mu.Unlock()
+	ws.retry = fmt.Sprintf("retry %d/%d in %s", attempt, totalTries-1, delay.Round(time.Millisecond))
+}
+
+func (ws *workerState) clearRetry() {
+	ws.mu.Lock()
+	defer ws.mu.Unlock()
+	ws.retry = ""
+}
+
 func (ws *workerState) snapshot() workerState {
 	ws.mu.Lock()
 	defer ws.mu.Unlock()
@@ -60,6 +78,7 @@ func (ws *workerState) snapshot() workerState {
 		downloaded: ws.downloaded,
 		total:      ws.total,
 		err:        ws.err,
+		retry:      ws.retry,
 	}
 }
 
@@ -167,6 +186,13 @@ func formatWorkerLine(ws *workerState, halfWidth int) string {
 	}
 	if s.url == "" {
 		return ""
+	}
+	if s.retry != "" {
+		visible := s.retry + " " + s.url
+		if len([]rune(visible)) > halfWidth {
+			visible = string([]rune(visible)[:halfWidth-3]) + "..."
+		}
+		return "\033[33m" + visible + "\033[0m"
 	}
 	prog := formatProgress(s.downloaded, s.total)
 	visible := prog + " " + s.url

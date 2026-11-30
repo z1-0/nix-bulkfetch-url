@@ -43,6 +43,27 @@ func unpackWithSource(archivePath, destDir, sourceURL string) error {
 	return run(af.args[0], append(af.args[1:], archivePath, af.destFlag, destDir)...)
 }
 
+// archiveRoot returns the path to hash for an unpacked archive. Like
+// nix-prefetch-url, an archive that unpacks to a single entry — file or
+// directory — is hashed as that entry; otherwise the destination directory is
+// hashed as a whole. An empty archive is an error, matching Nix's
+// "archive '%s' is empty".
+func archiveRoot(dir, sourceURL string) (string, error) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return "", fmt.Errorf("reading unpacked archive: %w", err)
+	}
+
+	switch len(entries) {
+	case 0:
+		return "", fmt.Errorf("archive '%s' is empty", sourceURL)
+	case 1:
+		return filepath.Join(dir, entries[0].Name()), nil
+	default:
+		return dir, nil
+	}
+}
+
 func detectFormat(sourceURL string) string {
 	u, err := url.Parse(sourceURL)
 	if err != nil {

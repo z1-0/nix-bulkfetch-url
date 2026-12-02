@@ -8,7 +8,7 @@ Fetch URLs and print their hashes in parallel, without touching the Nix store.
 
 ## Features
 
-- Worker pool size set with `-j`, never exceeding `http-connections`
+- Worker pool size set with `-j`
 - Reads `nix.conf` exactly like `nix-prefetch-url` does, so retry, timeout, proxy,
   netrc and CA behaviour match
 - Failed downloads retried with the same exponential backoff and error
@@ -60,19 +60,19 @@ home.packages = [
 Hashing runs `nix-hash`. Unpacking needs `tar` for tar archives and `unzip` for
 zip files, plus the decompressor for the compression used:
 
-| Format                | Tools needed         |
-| --------------------- | -------------------- |
-| `.tar`                | `tar`                |
-| `.tar.gz`, `.tgz`     | `tar` + `gzip`       |
-| `.tar.xz`, `.txz`     | `tar` + `xz`         |
-| `.tar.bz2`, `.tbz2`   | `tar` + `bzip2`      |
-| `.tar.zst`, `.tzst`   | `tar` + `zstd`       |
-| `.tar.lzma`, `.tlzma` | `tar` + `lzma`       |
-| `.tar.lz`, `.tlz`     | `tar` + `lzip`       |
-| `.tar.lz4`, `.tlz4`   | `tar` + `lz4`        |
-| `.tar.lzo`, `.tlzo`   | `tar` + `lzop`       |
-| `.tar.Z`, `.tZ`       | `tar` + `compress`   |
-| `.zip`                | `unzip`              |
+| Format                | Tools needed       |
+| --------------------- | ------------------ |
+| `.tar`                | `tar`              |
+| `.tar.gz`, `.tgz`     | `tar` + `gzip`     |
+| `.tar.xz`, `.txz`     | `tar` + `xz`       |
+| `.tar.bz2`, `.tbz2`   | `tar` + `bzip2`    |
+| `.tar.zst`, `.tzst`   | `tar` + `zstd`     |
+| `.tar.lzma`, `.tlzma` | `tar` + `lzma`     |
+| `.tar.lz`, `.tlz`     | `tar` + `lzip`     |
+| `.tar.lz4`, `.tlz4`   | `tar` + `lz4`      |
+| `.tar.lzo`, `.tlzo`   | `tar` + `lzop`     |
+| `.tar.Z`, `.tZ`       | `tar` + `compress` |
+| `.zip`                | `unzip`            |
 
 The extension column is only documentation: the format is detected from the
 file's bytes, so a tarball served as `download?id=42`, or a zip with no
@@ -96,7 +96,7 @@ through a pipe or a redirect (`< urls.txt`).
 
 | Flag          | Default  | Description                                                 |
 | ------------- | -------- | ----------------------------------------------------------- |
-| `-j`          | `16`     | Concurrent workers; capped by `http-connections`           |
+| `-j`          | `16`     | Concurrent workers; `http-connections` caps open transfers  |
 | `--type`      | `sha256` | Hash algorithm: `md5`, `sha1`, `sha256`, `sha512`, `blake3` |
 | `--format`    | `sri`    | Output format: `base16`, `base32`, `base64`, `sri`          |
 | `--unpack`    | `false`  | Unpack archive and compute NAR hash                         |

@@ -123,10 +123,28 @@ func splitSettingArgs(args []string) (rest []string, overrides []confEntry, err 
 			continue
 		}
 
+		if parts, ok := splitJoinedShortFlag(arg); ok {
+			rest = append(rest, parts...)
+			continue
+		}
+
 		rest = append(rest, arg)
 	}
 
 	return rest, overrides, nil
+}
+
+func splitJoinedShortFlag(arg string) ([]string, bool) {
+	if len(arg) < 3 || arg[0] != '-' || arg[1] != 'j' {
+		return nil, false
+	}
+	digits := arg[2:]
+	for i := 0; i < len(digits); i++ {
+		if digits[i] < '0' || digits[i] > '9' {
+			return nil, false
+		}
+	}
+	return []string{"-j", digits}, true
 }
 
 func main() {

@@ -60,108 +60,240 @@ func netrcCredentials(path string, u *url.URL) (string, string, bool) {
 	return parseNetrc(string(data), u.Hostname())
 }
 
+type netrcEntry struct {
+	login, password string
+	found           bool
+}
+
+func (e netrcEntry) usable() bool {
+	return e.found && (e.login != "" || e.password != "")
+}
+
 func parseNetrc(contents, host string) (string, string, bool) {
-	tokens := tokenizeNetrc(contents)
+	l := &netrcLexer{src: preprocessNetrc(contents)}
 
 	var (
-		machine  string
-		login    string
-		password string
-		result   *[2]string
+		matchesHost           bool
+		login, password       string
+		hasLogin, hasPassword bool
 	)
 
-	commit := func() {
-		if result != nil || machine == "" {
+	reset := func() {
+		login, password = "", ""
+		hasLogin, hasPassword = false, false
+	}
+
+	endEntry := func() netrcEntry {
+		e := netrcEntry{
+			login:    login,
+			password: password,
+			found:    matchesHost && (hasLogin || hasPassword),
+		}
+		matchesHost = false
+		reset()
+		return e
+	}
+
+	for {
+		_, kind, err := l.next(false)
+		if err != nil {
+			return "", "", false
+		}
+
+		if kind == netrcEOF || kind == netrcMachine || kind == netrcDefault || kind == netrcMacdef {
+			if e := endEntry(); e.found {
+				return e.login, e.password, e.usable()
+			}
+		}
+
+		switch kind {
+		case netrcEOF:
+			return "", "", false
+		case netrcMachine:
+			if text, ok, err := l.literal(); err != nil {
+				return "", "", false
+			} else if ok {
+				matchesHost = strings.EqualFold(text, host)
+			}
+		case netrcDefault:
+			matchesHost = true
+		case netrcMacdef:
+			l.skipToEmptyLine()
+		case netrcLogin:
+			if text, ok, err := l.literal(); err != nil {
+				return "", "", false
+			} else if ok {
+				login, hasLogin = text, true
+			}
+		case netrcPassword:
+			if text, ok, err := l.literal(); err != nil {
+				return "", "", false
+			} else if ok {
+				password, hasPassword = text, true
+			}
+		case netrcAccount:
+			if _, _, err := l.literal(); err != nil {
+				return "", "", false
+			}
+		}
+	}
+}
+
+type netrcToken int
+
+const (
+	netrcLiteral netrcToken = iota
+	netrcMachine
+	netrcDefault
+	netrcAccount
+	netrcLogin
+	netrcPassword
+	netrcMacdef
+	netrcJunk
+	netrcEOF
+)
+
+func preprocessNetrc(contents string) string {
+	var b strings.Builder
+	for len(contents) > 0 {
+		var line string
+		if i := strings.IndexByte(contents, '\n'); i >= 0 {
+			line, contents = contents[:i+1], contents[i+1:]
+		} else {
+			line, contents = contents, ""
+		}
+		line = strings.TrimLeft(line, " \t")
+		if strings.HasPrefix(line, "#") {
+			continue
+		}
+		b.WriteString(line)
+	}
+	return b.String()
+}
+
+type netrcLexer struct {
+	src string
+	pos int
+}
+
+func (l *netrcLexer) skipBlanks() {
+	for l.pos < len(l.src) {
+		switch l.src[l.pos] {
+		case ' ', '\t', '\r', '\n':
+			l.pos++
+		default:
 			return
 		}
-		if machine == host || machine == "default" {
-
-			if login != "" || password != "" {
-				result = &[2]string{login, password}
-			}
-		}
 	}
-
-	for i := 0; i < len(tokens); i++ {
-		switch tokens[i] {
-		case "machine":
-			commit()
-			if i+1 < len(tokens) {
-				i++
-				machine = tokens[i]
-			}
-			login, password = "", ""
-		case "default":
-			commit()
-			machine = "default"
-			login, password = "", ""
-		case "login":
-			if i+1 < len(tokens) {
-				i++
-				login = tokens[i]
-			}
-		case "password":
-			if i+1 < len(tokens) {
-				i++
-				password = tokens[i]
-			}
-		case "account", "macdef":
-			i++
-		}
-	}
-	commit()
-
-	if result == nil {
-		return "", "", false
-	}
-	return result[0], result[1], true
 }
 
-func tokenizeNetrc(contents string) []string {
-	var tokens []string
-	i, n := 0, len(contents)
-
-	for i < n {
-		for i < n && isNetrcSpace(contents[i]) {
-			i++
-		}
-		if i >= n {
-			break
-		}
-
-		if contents[i] == '#' {
-			for i < n && contents[i] != '\n' {
-				i++
-			}
-			continue
-		}
-
-		var b strings.Builder
-		if contents[i] == '"' {
-			i++
-			for i < n && contents[i] != '"' {
-				b.WriteByte(contents[i])
-				i++
-			}
-			if i < n {
-				i++
-			}
-			tokens = append(tokens, b.String())
-			continue
-		}
-
-		for i < n && !isNetrcSpace(contents[i]) {
-			b.WriteByte(contents[i])
-			i++
-		}
-		tokens = append(tokens, b.String())
+func (l *netrcLexer) next(wantLiteral bool) (string, netrcToken, error) {
+	l.skipBlanks()
+	if l.pos >= len(l.src) {
+		return "", netrcEOF, nil
 	}
 
-	return tokens
+	if l.src[l.pos] == '"' {
+		text, err := l.quoted()
+		return text, netrcLiteral, err
+	}
+
+	start := l.pos
+	for l.pos < len(l.src) && !isNetrcBlank(l.src[l.pos]) && !isNetrcNewline(l.src[l.pos]) {
+		l.pos++
+	}
+	text := l.src[start:l.pos]
+	if wantLiteral {
+		return text, netrcLiteral, nil
+	}
+	return text, classifyNetrcWord(text), nil
 }
 
-func isNetrcSpace(c byte) bool {
-	return c == ' ' || c == '\t' || c == '\r' || c == '\n'
+func (l *netrcLexer) quoted() (string, error) {
+	var b strings.Builder
+	escape := false
+
+	for i := l.pos + 1; i < len(l.src); i++ {
+		c := l.src[i]
+		if escape {
+			escape = false
+			switch c {
+			case 'n':
+				c = '\n'
+			case 'r':
+				c = '\r'
+			case 't':
+				c = '\t'
+			}
+			b.WriteByte(c)
+			continue
+		}
+		switch c {
+		case '\\':
+			escape = true
+		case '"':
+			l.pos = i + 1
+			return b.String(), nil
+		default:
+			b.WriteByte(c)
+		}
+	}
+	return "", errNetrcSyntax
+}
+
+func (l *netrcLexer) literal() (text string, ok bool, err error) {
+	text, kind, err := l.next(true)
+	if err != nil || kind == netrcEOF {
+		return "", false, err
+	}
+	return text, true, nil
+}
+
+func (l *netrcLexer) skipToEmptyLine() {
+	for i := l.pos; i < len(l.src); i++ {
+		switch l.src[i] {
+		case '\r':
+			continue
+		case '\n':
+			j := i + 1
+			for j < len(l.src) && l.src[j] == '\r' {
+				j++
+			}
+			if j < len(l.src) && l.src[j] == '\n' {
+				l.pos = j
+				return
+			}
+		}
+	}
+	l.pos = len(l.src)
+}
+
+func classifyNetrcWord(w string) netrcToken {
+	switch {
+	case len(w) == 7 && strings.EqualFold(w, "machine"):
+		return netrcMachine
+	case len(w) == 7 && strings.EqualFold(w, "default"):
+		return netrcDefault
+	case len(w) == 7 && strings.EqualFold(w, "account"):
+		return netrcAccount
+	case len(w) == 5 && strings.EqualFold(w, "login"):
+		return netrcLogin
+	case len(w) == 8 && strings.EqualFold(w, "password"):
+		return netrcPassword
+	case len(w) == 6 && strings.EqualFold(w, "macdef"):
+		return netrcMacdef
+	}
+	return netrcJunk
+}
+
+var errNetrcSyntax = errors.New("netrc: syntax error")
+
+func isNetrcBlank(c byte) bool {
+	return c == ' ' || c == '\t'
+}
+
+func isNetrcNewline(c byte) bool {
+	return c == '\r' || c == '\n'
 }
 
 func decodeBody(body io.Reader, contentEncoding string, transportOK func() bool) (io.Reader, *fetchError) {

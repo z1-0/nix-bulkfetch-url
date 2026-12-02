@@ -122,6 +122,26 @@ func TestSplitSettingArgs(t *testing.T) {
 			args:     []string{"--json", "--", "--option", "x", "y"},
 			wantRest: []string{"--json", "--", "--option", "x", "y"},
 		},
+		{
+			name:     "-jN is split, as nix-prefetch-url accepts it",
+			args:     []string{"-j1"},
+			wantRest: []string{"-j", "1"},
+		},
+		{
+			name:     "-jN is split mid-command line",
+			args:     []string{"--json", "-j8", "--unpack"},
+			wantRest: []string{"--json", "-j", "8", "--unpack"},
+		},
+		{
+			name:     "-jN does not touch other short flags",
+			args:     []string{"-v"},
+			wantRest: []string{"-v"},
+		},
+		{
+			name:     "-j with a non-numeric suffix is left alone",
+			args:     []string{"-jx"},
+			wantRest: []string{"-jx"},
+		},
 	}
 
 	for _, tt := range tests {

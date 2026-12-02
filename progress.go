@@ -174,30 +174,40 @@ func colorizeProgress(prog string) string {
 	return "\033[32m[" + inner + "]\033[0m"
 }
 
+func truncateVisible(s string, width int) string {
+	if width <= 0 {
+		return ""
+	}
+	runes := []rune(s)
+	if len(runes) <= width {
+		return s
+	}
+	if width <= 3 {
+		return string(runes[:width])
+	}
+	return string(runes[:width-3]) + "..."
+}
+
+const failTag = "[FAIL]"
+
 func formatWorkerLine(ws *workerState, halfWidth int) string {
 	s := ws.snapshot()
 	if s.err != "" {
-		visible := "[FAIL] " + s.err
-		if len([]rune(visible)) > halfWidth {
-			visible = string([]rune(visible)[:halfWidth-3]) + "..."
-		}
-		return "\033[31m" + visible[:6] + "\033[0m" + visible[6:]
+		visible := truncateVisible(failTag+" "+s.err, halfWidth)
+
+		tagLen := min(len([]rune(failTag)), len([]rune(visible)))
+		runes := []rune(visible)
+		return "\033[31m" + string(runes[:tagLen]) + "\033[0m" + string(runes[tagLen:])
 	}
 	if s.url == "" {
 		return ""
 	}
 	if s.retry != "" {
-		visible := s.retry + " " + s.url
-		if len([]rune(visible)) > halfWidth {
-			visible = string([]rune(visible)[:halfWidth-3]) + "..."
-		}
+		visible := truncateVisible(s.retry+" "+s.url, halfWidth)
 		return "\033[33m" + visible + "\033[0m"
 	}
 	prog := formatProgress(s.downloaded, s.total)
-	visible := prog + " " + s.url
-	if len([]rune(visible)) > halfWidth {
-		visible = string([]rune(visible)[:halfWidth-3]) + "..."
-	}
+	visible := truncateVisible(prog+" "+s.url, halfWidth)
 	progLen := len([]rune(prog))
 	if progLen > len([]rune(visible)) {
 		progLen = len([]rune(visible))

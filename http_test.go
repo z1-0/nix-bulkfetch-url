@@ -42,6 +42,36 @@ func TestParseNetrcMatchesCurl(t *testing.T) {
 		{"password without login", "machine h password b\n", "h", "", "b", true},
 		{"first matching block wins", "machine h login first password 1\nmachine h login second password 2\n", "h", "first", "1", true},
 		{"default applies to any host", "default login d password dp\n", "anything", "d", "dp", true},
+
+		{"keywords are case-insensitive", "MACHINE h LOGIN a PASSWORD b\n", "h", "a", "b", true},
+		{"mixed case keywords", "MaChInE h LoGiN a PaSsWoRd b\n", "h", "a", "b", true},
+		{"host match is case-insensitive", "machine LOCALHOST login a password b\n", "localhost", "a", "b", true},
+		{"inline hash does not start a comment", "machine h login a # password b\n", "h", "a", "b", true},
+		{"indented comment is a comment", "   # note\nmachine h login a password b\n", "h", "a", "b", true},
+		{"quoted tab escape", `machine h login a password "p\tq"` + "\n", "h", "a", "p\tq", true},
+		{"quoted newline escape", `machine h login a password "p\nq"` + "\n", "h", "a", "p\nq", true},
+		{"quoted backslash escape", `machine h login a password "p\\q"` + "\n", "h", "a", `p\q`, true},
+		{"quoted escaped quote", `machine h login a password "p\"q"` + "\n", "h", "a", `p"q`, true},
+		{"quoted machine name", "machine \"h\" login a password b\n", "h", "a", "b", true},
+		{"empty quoted login and password", "machine h login \"\" password \"\"\n", "h", "", "", false},
+		{"machine named after a keyword", "machine machine login u password p\n", "machine", "u", "p", true},
+		{"machine named default", "machine default login a password b\n", "default", "a", "b", true},
+		{"account is ignored", "machine h login a account acct password b\n", "h", "a", "b", true},
+		{"account value that spells a keyword", "machine h login a account login password b\n", "h", "a", "b", true},
+		{"tab separated", "machine\th\tlogin\ta\tpassword\tb\n", "h", "a", "b", true},
+		{"junk words are skipped", "junk words here machine h login a password b\n", "h", "a", "b", true},
+
+		{"macdef ends the entry", "machine h login a password b macdef m\n\nlogin evil password evilpw\n", "h", "a", "b", true},
+		{"macdef body is skipped", "macdef m\nmachine h login evil password evilpw\n\nmachine h login a password b\n", "h", "a", "b", true},
+		{"macdef body without a blank line runs to eof", "macdef m\nmachine h login evil password evilpw\nmachine h login a password b\n", "h", "", "", false},
+		{"macdef ends at a spaces-only line", "macdef m\nmachine h login evil password evilpw\n   \nmachine h login a password b\n", "h", "a", "b", true},
+		{"macdef ends at a tab-only line", "macdef m\nmachine h login evil password evilpw\n\t\nmachine h login a password b\n", "h", "a", "b", true},
+		{"macdef ends at a crlf blank line", "macdef m\nmachine h login evil password evilpw\r\n\r\nmachine h login a password b\r\n", "h", "a", "b", true},
+		{"macdef swallows a trailing entry", "macdef m\nmachine h login evil password evilpw\n", "h", "", "", false},
+
+		{"empty login stops the scan", "machine h login \"\"\nmachine h login b password c\n", "h", "", "", false},
+		{"empty password stops the scan", "machine h login a password \"\"\nmachine h login b password c\n", "h", "a", "", true},
+		{"default with empty credentials stops the scan", "default login \"\" password \"\"\nmachine h login a password b\n", "h", "", "", false},
 	}
 
 	for _, tt := range tests {

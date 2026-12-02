@@ -74,9 +74,8 @@ zip files, plus the decompressor for the compression used:
 | `.tar.Z`, `.tZ`       | `tar` + `compress` |
 | `.zip`                | `unzip`            |
 
-The extension column is only documentation: the format is detected from the
-file's bytes, so a tarball served as `download?id=42`, or a zip with no
-extension, still unpacks.
+The extensions are only a guide. Formats come from the file's bytes, so a
+tarball served as `download?id=42`, or a zip with no extension, still unpacks.
 
 ## Usage
 
@@ -116,9 +115,6 @@ These Nix settings are also flags, each defaulting to its `nix.conf` value:
 --http-connections
 --http2
 ```
-
-Boolean settings (`--filetransfer-retry-jitter`, `--http2`) take no value, so a bare
-flag turns them on. The others take their value as the next argument.
 
 `--option <name> <value>` sets any Nix setting, including ones not listed above.
 

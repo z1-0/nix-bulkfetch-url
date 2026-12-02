@@ -106,14 +106,19 @@ through a pipe or a redirect (`< urls.txt`).
 These Nix settings are also flags, each defaulting to its `nix.conf` value:
 
 ```
---connect-timeout              --netrc-file
---download-speed               --ssl-cert-file
---filetransfer-retry-attempts  --stalled-download-timeout
---filetransfer-retry-delay     --user-agent-suffix
+--connect-timeout                       --netrc-file
+--download-speed                        --ssl-cert-file
+--filetransfer-retry-attempts           --stalled-download-timeout
+--filetransfer-retry-delay              --user-agent-suffix
+--filetransfer-retry-delay-rate-limited
 --filetransfer-retry-jitter
 --filetransfer-retry-max-delay
 --http-connections
+--http2
 ```
+
+Boolean settings (`--filetransfer-retry-jitter`, `--http2`) take no value, so a bare
+flag turns them on. The others take their value as the next argument.
 
 `--option <name> <value>` sets any Nix setting, including ones not listed above.
 
@@ -130,11 +135,12 @@ Proxies are the one exception: they come from `http_proxy`, `https_proxy` and
 
 ### Exit codes
 
-| Code | Meaning                                   |
-| ---- | ----------------------------------------- |
-| `0`  | All URLs succeeded                        |
-| `1`  | Some failed, some succeeded               |
-| `2`  | Nothing succeeded, no input, or bad usage |
+The same two codes as `nix-prefetch-url`:
+
+| Code | Meaning                                                   |
+| ---- | --------------------------------------------------------- |
+| `0`  | All URLs succeeded                                        |
+| `1`  | Any URL failed, no input, or bad usage                    |
 
 ## Examples
 

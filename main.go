@@ -3,10 +3,12 @@ package main
 import (
 	"bufio"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strings"
 	"text/tabwriter"
 )
@@ -36,6 +38,11 @@ func isSettingName(name string) bool {
 	return false
 }
 
+var boolSettingNames = map[string]bool{
+	"filetransfer-retry-jitter": true,
+	"http2":                     true,
+}
+
 var (
 	workers  = flag.Int("j", 16, "concurrent workers")
 	hashType = flag.String("type", "sha256", "hash algorithm: md5, sha1, sha256, sha512, blake3")
@@ -48,8 +55,11 @@ var (
 func init() {
 
 	for _, name := range settingNames {
-		flag.Var(&helpOnlySetting{name: name}, name,
-			fmt.Sprintf("nix.conf setting %s", name))
+		usage := fmt.Sprintf("nix.conf setting %s", name)
+		if boolSettingNames[name] {
+			usage += " (boolean: no value, bare flag means true)"
+		}
+		flag.Var(&helpOnlySetting{name: name}, name, usage)
 	}
 	flag.Var(&helpOnlySetting{name: "option"}, "option",
 		"set the Nix configuration setting name to value (overriding nix.conf)")
@@ -93,34 +103,33 @@ func splitSettingArgs(args []string) (rest []string, overrides []confEntry, err 
 			return append(rest, args[i:]...), overrides, nil
 		}
 
+		if len(arg) > 1 && arg[0] == '-' && strings.Contains(arg, "=") {
+			return nil, nil, fmt.Errorf("unrecognised flag '%s'", arg)
+		}
+
 		if arg == "--option" {
-			if i+1 >= len(args) {
-				return nil, nil, fmt.Errorf("flag '--option' requires 2 argument(s), but only 1 were given")
-			}
 			if i+2 >= len(args) {
-				return nil, nil, fmt.Errorf("flag '--option' requires 2 argument(s), but only 1 were given")
+				return nil, nil, fmt.Errorf("flag '--option' requires 2 argument(s), but only %d were given", len(args)-i-1)
 			}
 			overrides = append(overrides, confEntry{name: args[i+1], value: args[i+2]})
 			i += 2
 			continue
 		}
 
-		if strings.HasPrefix(arg, "--option=") {
-
-			return nil, nil, fmt.Errorf("unrecognised flag '%s'", arg)
-		}
-
-		name, value, hasValue := strings.Cut(strings.TrimPrefix(arg, "--"), "=")
-		if strings.HasPrefix(arg, "--") && isSettingName(name) {
-			if !hasValue {
+		if strings.HasPrefix(arg, "--") {
+			name := strings.TrimPrefix(arg, "--")
+			if isSettingName(name) {
+				if boolSettingNames[name] {
+					overrides = append(overrides, confEntry{name: name, value: "true"})
+					continue
+				}
 				if i+1 >= len(args) {
-					return nil, nil, fmt.Errorf("flag needs an argument: --%s", name)
+					return nil, nil, fmt.Errorf("flag '--%s' requires 1 argument(s), but only 0 were given", name)
 				}
 				i++
-				value = args[i]
+				overrides = append(overrides, confEntry{name: name, value: args[i]})
+				continue
 			}
-			overrides = append(overrides, confEntry{name: name, value: value})
-			continue
 		}
 
 		if parts, ok := splitJoinedShortFlag(arg); ok {
@@ -153,7 +162,14 @@ func main() {
 		fmt.Fprintf(os.Stderr, "error: %v\n", err)
 		os.Exit(1)
 	}
-	flag.CommandLine.Parse(args)
+
+	flag.CommandLine.Init(os.Args[0], flag.ContinueOnError)
+	if err := flag.CommandLine.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) && slices.Contains(args, "--help") {
+			os.Exit(0)
+		}
+		os.Exit(1)
+	}
 
 	fi, err := os.Stdin.Stat()
 	if len(os.Args) == 1 && err == nil && (fi.Mode()&os.ModeCharDevice) != 0 {
@@ -165,24 +181,24 @@ func main() {
 	if cfgErr != nil {
 
 		fmt.Fprintf(os.Stderr, "error: %v\n", cfgErr)
-		os.Exit(2)
+		os.Exit(1)
 	}
 
 	numWorkers := *workers
 	if numWorkers < 1 {
 		fmt.Fprintf(os.Stderr, "error: -j must be at least 1, got %d\n", numWorkers)
-		os.Exit(2)
+		os.Exit(1)
 	}
 
 	urls, err := readURLs(os.Stdin)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "error reading stdin: %v\n", err)
-		os.Exit(2)
+		os.Exit(1)
 	}
 
 	if len(urls) == 0 {
 		fmt.Fprintf(os.Stderr, "no URLs provided\n")
-		os.Exit(2)
+		os.Exit(1)
 	}
 
 	opts := Options{
@@ -198,22 +214,17 @@ func main() {
 	outputResults(results, *jsonOut)
 
 	allSuccess := true
-	anySuccess := false
 	for _, r := range results {
 		if r.Error != nil {
 			allSuccess = false
-		} else {
-			anySuccess = true
+			break
 		}
 	}
 
 	if allSuccess {
 		os.Exit(0)
-	} else if anySuccess {
-		os.Exit(1)
-	} else {
-		os.Exit(2)
 	}
+	os.Exit(1)
 }
 
 func readURLs(r io.Reader) ([]string, error) {
@@ -249,7 +260,7 @@ func outputResults(results []Result, jsonMode bool) {
 		}
 		if err := json.NewEncoder(os.Stdout).Encode(items); err != nil {
 			fmt.Fprintf(os.Stderr, "error writing JSON output: %v\n", err)
-			os.Exit(2)
+			os.Exit(1)
 		}
 	} else {
 		for _, r := range results {

@@ -73,9 +73,50 @@ func TestSplitSettingArgs(t *testing.T) {
 			overrides: []confEntry{{"http-connections", "3"}},
 		},
 		{
-			name:      "--setting=value form",
-			args:      []string{"--http-connections=3"},
-			overrides: []confEntry{{"http-connections", "3"}},
+			name:    "--setting=value is rejected, like Nix",
+			args:    []string{"--http-connections=3"},
+			wantErr: true,
+		},
+		{
+			name:    "--type=value is rejected, like Nix",
+			args:    []string{"--type=sha256"},
+			wantErr: true,
+		},
+		{
+			name:    "--unpack=value is rejected, like Nix",
+			args:    []string{"--unpack=true"},
+			wantErr: true,
+		},
+		{
+			name:    "--json=value is rejected, like Nix",
+			args:    []string{"--json=true"},
+			wantErr: true,
+		},
+		{
+			name:    "-jN=value is rejected, like Nix",
+			args:    []string{"-j=8"},
+			wantErr: true,
+		},
+		{
+			name:      "a value may contain =",
+			args:      []string{"--user-agent-suffix", "a=b"},
+			overrides: []confEntry{{"user-agent-suffix", "a=b"}},
+		},
+		{
+			name:      "a boolean setting takes no value",
+			args:      []string{"--http2"},
+			overrides: []confEntry{{"http2", "true"}},
+		},
+		{
+			name:      "a boolean setting does not swallow the next flag",
+			args:      []string{"--filetransfer-retry-jitter", "--json"},
+			wantRest:  []string{"--json"},
+			overrides: []confEntry{{"filetransfer-retry-jitter", "true"}},
+		},
+		{
+			name:    "a boolean setting with =value is rejected, like Nix",
+			args:    []string{"--http2=false"},
+			wantErr: true,
 		},
 		{
 			name: "order is preserved across both spellings",

@@ -31,11 +31,11 @@ jobs:
 
           echo "flat hash..."
           expected_flat=$(nix-prefetch-url "$TEST_URL")
-          actual_flat=$(echo "$TEST_URL" | ${BIN} -j 1 --timeout 120 --format base32)
+          actual_flat=$(echo "$TEST_URL" | ${BIN} -j 1 --option stalled-download-timeout 120 --format base32)
 
           echo "unpack hash..."
           expected_unpack=$(nix-prefetch-url --unpack "$TEST_URL")
-          actual_unpack=$(echo "$TEST_URL" | ${BIN} --unpack -j 1 --timeout 120 --format base32)
+          actual_unpack=$(echo "$TEST_URL" | ${BIN} --unpack -j 1 --option stalled-download-timeout 120 --format base32)
 
           echo "flat:   expected=$expected_flat  actual=$actual_flat"
           echo "unpack: expected=$expected_unpack  actual=$actual_unpack"

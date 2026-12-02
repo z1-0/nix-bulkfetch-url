@@ -8,9 +8,13 @@ Fetch URLs and print their hashes in parallel, without touching the Nix store.
 
 ## Features
 
-- Worker pool size set with `-j`, 16 concurrent downloads by default
-- Failed downloads retried 3 times with exponential backoff
+- Worker pool size set with `-j`, never exceeding `http-connections`
+- Reads `nix.conf` exactly like `nix-prefetch-url` does, so retry, timeout, proxy,
+  netrc and CA behaviour match
+- Failed downloads retried with the same exponential backoff and error
+  classification Nix uses
 - `--fail-fast` aborts the run on the first error
+- `--unpack` sniffs the archive format from the file's bytes, like Nix
 - One statically linked binary, no Go dependencies
 
 ## Install
@@ -53,28 +57,33 @@ home.packages = [
 
 ## Dependencies
 
-Hashing runs `nix-hash`. Unpacking shells out to one of these tools, picked from the
-archive extension:
+Hashing runs `nix-hash`. Unpacking needs `tar` for tar archives and `unzip` for
+zip files, plus the decompressor for the compression used:
 
-| Format                | Tool               |
-| --------------------- | ------------------ |
-| `.tar.gz`, `.tgz`     | `tar`              |
-| `.tar.xz`, `.txz`     | `tar`              |
-| `.tar.bz2`, `.tbz2`   | `tar`              |
-| `.tar.zst`, `.tzst`   | `tar` + `zstd`     |
-| `.tar.lzma`, `.tlzma` | `tar`              |
-| `.tar.lz`, `.tlz`     | `tar` + `lzip`     |
-| `.tar.lz4`, `.tlz4`   | `tar` + `lz4`      |
-| `.tar.lzo`, `.tlzo`   | `tar` + `lzop`     |
-| `.tar.Z`, `.tZ`       | `tar` + `compress` |
-| `.zip`                | `unzip`            |
+| Format                | Tools needed         |
+| --------------------- | -------------------- |
+| `.tar`                | `tar`                |
+| `.tar.gz`, `.tgz`     | `tar` + `gzip`       |
+| `.tar.xz`, `.txz`     | `tar` + `xz`         |
+| `.tar.bz2`, `.tbz2`   | `tar` + `bzip2`      |
+| `.tar.zst`, `.tzst`   | `tar` + `zstd`       |
+| `.tar.lzma`, `.tlzma` | `tar` + `lzma`       |
+| `.tar.lz`, `.tlz`     | `tar` + `lzip`       |
+| `.tar.lz4`, `.tlz4`   | `tar` + `lz4`        |
+| `.tar.lzo`, `.tlzo`   | `tar` + `lzop`       |
+| `.tar.Z`, `.tZ`       | `tar` + `compress`   |
+| `.zip`                | `unzip`              |
+
+The extension column is only documentation: the format is detected from the
+file's bytes, so a tarball served as `download?id=42`, or a zip with no
+extension, still unpacks.
 
 ## Usage
 
 `nix-bulkfetch-url` reads URLs from stdin, one per line: the same shape as a `wget -i`
-file or an IANA `text/uri-list` ([RFC 2483](https://www.rfc-editor.org/rfc/rfc2483)). Only
-`http://` and `https://` work. Blank lines and lines starting with `#` are skipped, and LF
-or CRLF both parse.
+file or an IANA `text/uri-list` ([RFC 2483](https://www.rfc-editor.org/rfc/rfc2483)).
+`http://`, `https://` and `file://` work. Blank lines and lines starting with
+`#` are skipped, and LF or CRLF both parse.
 
 ```bash
 echo "https://example.com/archive.tar.gz" | nix-bulkfetch-url
@@ -87,13 +96,37 @@ through a pipe or a redirect (`< urls.txt`).
 
 | Flag          | Default  | Description                                                 |
 | ------------- | -------- | ----------------------------------------------------------- |
-| `-j`          | `16`     | Concurrent workers                                          |
+| `-j`          | `16`     | Concurrent workers; capped by `http-connections`           |
 | `--type`      | `sha256` | Hash algorithm: `md5`, `sha1`, `sha256`, `sha512`, `blake3` |
 | `--format`    | `sri`    | Output format: `base16`, `base32`, `base64`, `sri`          |
 | `--unpack`    | `false`  | Unpack archive and compute NAR hash                         |
 | `--json`      | `false`  | Output as JSON                                              |
-| `--timeout`   | `300`    | Timeout for each download attempt (seconds)                 |
 | `--fail-fast` | `false`  | Exit on first error                                         |
+
+These Nix settings are also flags, each defaulting to its `nix.conf` value:
+
+```
+--connect-timeout              --netrc-file
+--download-speed               --ssl-cert-file
+--filetransfer-retry-attempts  --stalled-download-timeout
+--filetransfer-retry-delay     --user-agent-suffix
+--filetransfer-retry-jitter
+--filetransfer-retry-max-delay
+--http-connections
+```
+
+`--option <name> <value>` sets any Nix setting, including ones not listed above.
+
+## Configuration
+
+Settings are read exactly as `nix-prefetch-url` reads them: the system
+`nix.conf`, the user files, `NIX_CONFIG`, then command-line flags. The effective
+values come from `nix config show --json`, so the installed Nix decides them,
+including settings this program does not model. When that command is
+unavailable, the same files are parsed directly.
+
+Proxies are the one exception: they come from `http_proxy`, `https_proxy` and
+`no_proxy`, not from `nix.conf`.
 
 ### Exit codes
 
@@ -124,9 +157,6 @@ cat urls.txt | nix-bulkfetch-url -j 8 --json    # pipe, identical
 the hash you put in a Nix derivation's `sha256` field. This matches
 `nix-prefetch-url --unpack`: an archive whose top level holds a single entry is hashed as
 that entry, and an empty archive is an error.
-
-The extractor comes from the archive extension in the URL path, so a URL like
-`.../download?id=42` fails with `unsupported archive format`.
 
 ```bash
 nix-bulkfetch-url --unpack < urls.txt

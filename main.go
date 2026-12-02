@@ -11,17 +11,49 @@ import (
 	"text/tabwriter"
 )
 
+var settingNames = []string{
+	"connect-timeout",
+	"download-speed",
+	"filetransfer-retry-attempts",
+	"filetransfer-retry-delay",
+	"filetransfer-retry-delay-rate-limited",
+	"filetransfer-retry-jitter",
+	"filetransfer-retry-max-delay",
+	"http-connections",
+	"http2",
+	"netrc-file",
+	"ssl-cert-file",
+	"stalled-download-timeout",
+	"user-agent-suffix",
+}
+
+func isSettingName(name string) bool {
+	for _, n := range settingNames {
+		if n == name {
+			return true
+		}
+	}
+	return false
+}
+
 var (
-	workers  = flag.Int("j", 16, "number of concurrent workers")
+	workers  = flag.Int("j", 16, "concurrent workers")
 	hashType = flag.String("type", "sha256", "hash algorithm: md5, sha1, sha256, sha512, blake3")
 	format   = flag.String("format", "sri", "hash output format: base16, base32, base64, sri")
 	doUnpack = flag.Bool("unpack", false, "unpack archive and compute NAR hash")
 	jsonOut  = flag.Bool("json", false, "output JSON format")
-	timeout  = flag.Int("timeout", 300, "download timeout in seconds")
 	failFast = flag.Bool("fail-fast", false, "exit on first error")
 )
 
 func init() {
+
+	for _, name := range settingNames {
+		flag.Var(&helpOnlySetting{name: name}, name,
+			fmt.Sprintf("nix.conf setting %s", name))
+	}
+	flag.Var(&helpOnlySetting{name: "option"}, "option",
+		"set the Nix configuration setting name to value (overriding nix.conf)")
+
 	flag.Usage = func() {
 		fmt.Fprintf(os.Stderr, "Usage: nix-bulkfetch-url [OPTIONS]\n\n")
 		fmt.Fprintf(os.Stderr, "Options:\n")
@@ -31,14 +63,79 @@ func init() {
 			if len(f.Name) == 1 {
 				prefix = "-"
 			}
-			fmt.Fprintf(w, "  %s\t%s\t(default %s)\n", prefix+f.Name, f.Usage, f.DefValue)
+			fmt.Fprintf(w, "  %s\t%s\t(default %s)\n", prefix+f.Name, f.Usage, flagDefault(f))
 		})
 		w.Flush()
+		fmt.Fprintf(os.Stderr, "\nSettings are read from nix.conf, NIX_CONFIG and the environment the same\nway nix-prefetch-url reads them. Flags override them.\n")
 	}
 }
 
+type helpOnlySetting struct{ name string }
+
+func (h *helpOnlySetting) String() string { return "" }
+
+func (h *helpOnlySetting) Set(string) error {
+	return fmt.Errorf("--%s should be handled by splitSettingArgs", h.name)
+}
+
+func flagDefault(f *flag.Flag) string {
+	if _, ok := f.Value.(*helpOnlySetting); ok {
+		return "from nix.conf"
+	}
+	return f.DefValue
+}
+
+func splitSettingArgs(args []string) (rest []string, overrides []confEntry, err error) {
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+
+		if arg == "--" {
+			return append(rest, args[i:]...), overrides, nil
+		}
+
+		if arg == "--option" {
+			if i+1 >= len(args) {
+				return nil, nil, fmt.Errorf("flag '--option' requires 2 argument(s), but only 1 were given")
+			}
+			if i+2 >= len(args) {
+				return nil, nil, fmt.Errorf("flag '--option' requires 2 argument(s), but only 1 were given")
+			}
+			overrides = append(overrides, confEntry{name: args[i+1], value: args[i+2]})
+			i += 2
+			continue
+		}
+
+		if strings.HasPrefix(arg, "--option=") {
+
+			return nil, nil, fmt.Errorf("unrecognised flag '%s'", arg)
+		}
+
+		name, value, hasValue := strings.Cut(strings.TrimPrefix(arg, "--"), "=")
+		if strings.HasPrefix(arg, "--") && isSettingName(name) {
+			if !hasValue {
+				if i+1 >= len(args) {
+					return nil, nil, fmt.Errorf("flag needs an argument: --%s", name)
+				}
+				i++
+				value = args[i]
+			}
+			overrides = append(overrides, confEntry{name: name, value: value})
+			continue
+		}
+
+		rest = append(rest, arg)
+	}
+
+	return rest, overrides, nil
+}
+
 func main() {
-	flag.Parse()
+	args, overrides, err := splitSettingArgs(os.Args[1:])
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		os.Exit(1)
+	}
+	flag.CommandLine.Parse(args)
 
 	fi, err := os.Stdin.Stat()
 	if len(os.Args) == 1 && err == nil && (fi.Mode()&os.ModeCharDevice) != 0 {
@@ -46,13 +143,16 @@ func main() {
 		os.Exit(0)
 	}
 
-	if *workers < 1 {
-		fmt.Fprintf(os.Stderr, "error: -j must be at least 1, got %d\n", *workers)
+	cfg, cfgErr := loadNixConfig(overrides)
+	if cfgErr != nil {
+
+		fmt.Fprintf(os.Stderr, "error: %v\n", cfgErr)
 		os.Exit(2)
 	}
 
-	if *timeout < 1 {
-		fmt.Fprintf(os.Stderr, "error: --timeout must be at least 1 second, got %d\n", *timeout)
+	numWorkers := *workers
+	if numWorkers < 1 {
+		fmt.Fprintf(os.Stderr, "error: -j must be at least 1, got %d\n", numWorkers)
 		os.Exit(2)
 	}
 
@@ -68,12 +168,12 @@ func main() {
 	}
 
 	opts := Options{
-		Workers:  *workers,
+		Workers:  numWorkers,
 		HashType: *hashType,
 		Format:   *format,
 		Unpack:   *doUnpack,
-		Timeout:  *timeout,
 		FailFast: *failFast,
+		Nix:      cfg,
 	}
 
 	results := WorkerPool(urls, opts)

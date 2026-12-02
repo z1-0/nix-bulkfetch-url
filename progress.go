@@ -54,10 +54,6 @@ func (ws *workerState) fail(reason string) {
 	ws.err = reason
 }
 
-// retrying records a pending retry so the display can show why a slot is idle.
-// attempt is the 1-based index of the attempt that just failed, which is also
-// the number of the retry about to run; totalTries counts every attempt,
-// including the initial one, so the retry count is totalTries-1.
 func (ws *workerState) retrying(delay time.Duration, attempt, totalTries int) {
 	ws.mu.Lock()
 	defer ws.mu.Unlock()
@@ -97,8 +93,6 @@ type progressDisplay struct {
 	started     bool
 }
 
-// maxDisplaySlots is the widest the progress display gets: two columns per
-// row, eight rows. It caps the layout, not the worker count.
 const maxDisplaySlots = 16
 
 func newProgressDisplay(numWorkers, numURLs int) *progressDisplay {
@@ -112,8 +106,6 @@ func newProgressDisplay(numWorkers, numURLs int) *progressDisplay {
 		ws[i] = &workerState{}
 	}
 
-	// More workers than the display can show still run; they simply do not get
-	// their own column.
 	visible := workers
 	if visible > maxDisplaySlots {
 		visible = maxDisplaySlots
@@ -286,7 +278,7 @@ func (pd *progressDisplay) render() {
 		}
 	}
 	pd.exitMu.Unlock()
-	// Only the first maxDisplaySlots workers get a column; the rest still run.
+
 	if len(active) > maxDisplaySlots {
 		active = active[:maxDisplaySlots]
 	}
@@ -333,7 +325,7 @@ func (pd *progressDisplay) renderFinal() {
 	if !pd.tty || pd.rows == 0 {
 		return
 	}
-	// cursor is at global line after last render
+
 	for r := 0; r < pd.rows+1; r++ {
 		fmt.Fprintf(pd.w, "\033[A\r\033[K")
 	}
@@ -355,18 +347,80 @@ func (pd *progressDisplay) stop() {
 
 type progressFunc func(downloaded, total int64)
 
+type throttleReader struct {
+	ctx     context.Context
+	r       io.Reader
+	rate    int64
+	start   time.Time
+	read    int64
+	limited bool
+	guard   *stallGuard
+}
+
+func newThrottleReader(ctx context.Context, r io.Reader, kbPerSecond int, guard *stallGuard) io.Reader {
+	if kbPerSecond <= 0 {
+		return r
+	}
+	return &throttleReader{
+		ctx:     ctx,
+		r:       r,
+		rate:    int64(kbPerSecond) * 1024,
+		limited: true,
+		guard:   guard,
+	}
+}
+
+func (t *throttleReader) Read(p []byte) (int, error) {
+	if !t.limited {
+		return t.r.Read(p)
+	}
+	if t.start.IsZero() {
+		t.start = time.Now()
+	}
+
+	n, err := t.r.Read(p)
+	t.read += int64(n)
+
+	due := time.Duration(float64(t.read) / float64(t.rate) * float64(time.Second))
+	wait := due - time.Since(t.start)
+	if wait <= 0 {
+		return n, err
+	}
+
+	if t.guard != nil {
+		t.guard.pause()
+		defer t.guard.resume()
+	}
+
+	timer := time.NewTimer(wait)
+	defer timer.Stop()
+	select {
+	case <-t.ctx.Done():
+		return n, t.ctx.Err()
+	case <-timer.C:
+		return n, err
+	}
+}
+
 type progressReader struct {
 	r          io.Reader
 	onProgress func(downloaded, total int64)
+	base       int64
 	downloaded int64
 	total      int64
+	readErr    error
 }
 
 func (pr *progressReader) Read(p []byte) (int, error) {
 	n, err := pr.r.Read(p)
 	if n > 0 {
 		pr.downloaded += int64(n)
-		pr.onProgress(pr.downloaded, pr.total)
+		if pr.onProgress != nil {
+			pr.onProgress(pr.base+pr.downloaded, pr.total)
+		}
+	}
+	if err != nil && err != io.EOF {
+		pr.readErr = err
 	}
 	return n, err
 }
